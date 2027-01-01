@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Ultime RP</title>
+<style>html, body, #player { width: 100%; height: 100%; margin: 0; border: 0; overflow: hidden; background: #000 }</style>
+</head>
+<body>
+<div id="player"></div>
+<script>
+const MAXIMUM_DRIFT = 2
+const SEEK_INTERVAL = 6000
+
+let player, isReady = false, wanted, loadedId, lastSeek = 0
+
+function report(error) {
+  if (!window.gmod || !loadedId) return
+  const details = player.getVideoData?.() ?? {}
+  gmod.report(loadedId, player.getPlayerState(), player.getCurrentTime() || 0, details.isLive ? 0 : player.getDuration() || 0, error ?? 0)
+}
+
+function load() {
+  loadedId = wanted.id
+  lastSeek = Date.now()
+  player.loadVideoById({ videoId: wanted.id, startSeconds: wanted.time })
+}
+
+function apply() {
+  if (!isReady || !wanted) return
+  player.setVolume(wanted.volume)
+  if (wanted.id !== loadedId) return wanted.isPaused ? undefined : load()
+
+  const state = player.getPlayerState()
+  if (wanted.isPaused) {
+    if (state === YT.PlayerState.PLAYING || state === YT.PlayerState.BUFFERING) player.pauseVideo()
+    return
+  }
+  if (state === YT.PlayerState.PAUSED || state === YT.PlayerState.CUED) player.playVideo()
+
+  const duration = player.getDuration()
+  const isLive = player.getVideoData?.().isLive
+  const drift = Math.abs(player.getCurrentTime() - wanted.time)
+  const canSeek = state === YT.PlayerState.PLAYING && !isLive && wanted.time < duration - 1 && Date.now() - lastSeek > SEEK_INTERVAL
+  if (canSeek && drift > MAXIMUM_DRIFT) {
+    lastSeek = Date.now()
+    player.seekTo(wanted.time, true)
+  }
+}
+
+window.synchronize = (id, time, isPaused, volume) => {
+  wanted = { id, time, isPaused, volume }
+  apply()
+}
+
+window.onYouTubeIframeAPIReady = () => {
+  player = new YT.Player("player", {
+    width: "100%",
+    height: "100%",
+    playerVars: { controls: 0, disablekb: 1, fs: 0, rel: 0, playsinline: 1, origin: location.origin },
+    events: {
+      onReady: () => { isReady = true; apply() },
+      onStateChange: () => report(),
+      onError: event => report(event.data)
+    }
+  })
+  setInterval(() => isReady && report(), 2000)
+}
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
